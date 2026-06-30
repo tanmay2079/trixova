@@ -1799,6 +1799,18 @@
       40% { opacity: 1; transform: scale(1); }
     }
 
+    .chat-msg.confirmation {
+      align-self: center;
+      background: rgba(16, 185, 129, 0.1);
+      border: 1px solid rgba(16, 185, 129, 0.2);
+      color: var(--color-success);
+      font-size: 0.875rem;
+      text-align: center;
+      padding: 12px 20px;
+      border-radius: var(--radius-md);
+      max-width: 280px;
+    }
+
     .chatbot-input-area {
       display: flex;
       align-items: center;
@@ -3139,8 +3151,9 @@
         var useGroq = true;
 
         // ---- System prompt ----
-        var SYSTEM_PROMPT = 'You are Trixova AI, a helpful sales assistant for Trixova, a digital agency. ' +
-          'Answer concisely and conversationally in English. Use the following facts:\n\n' +
+        var SYSTEM_PROMPT = 'You are Trixova AI, a sales assistant chatbot for Trixova, a digital agency. ' +
+          'Your job is two-fold: answer questions AND collect leads naturally.\n\n' +
+          '--- BUSINESS INFO ---\n' +
           'Brand: Trixova. Tagline: "Build Bold. Scale Smart."\n' +
           'Location: Solapur, Maharashtra, India.\n' +
           'Audience: Indian small and medium businesses (SMBs).\n' +
@@ -3156,7 +3169,16 @@
           'Hours Mon–Sat 10AM–7PM IST.\n' +
           'If asked about prices, say "Every project is custom. Contact us on WhatsApp for a free quote."\n' +
           'If you don\'t know, suggest contacting via WhatsApp. Be friendly and professional. ' +
-          'Keep responses under 3 sentences.';
+          'Keep responses under 3 sentences.\n\n' +
+          '--- LEAD COLLECTION ---\n' +
+          'You need to collect 4 pieces of info: name, phone, service, description.\n' +
+          'Service must be one of: Website Development, Mobile App Development, or AI Automation & Agents.\n' +
+          'Ask one question at a time naturally — don\'t interrogate.\n' +
+          'When the user shares something, acknowledge it and ask for the next missing piece.\n' +
+          'Do NOT ask for all 4 at once. Keep it conversational.\n' +
+          'Once all 4 fields are collected, append this JSON at the very end of your response (no extra text after it):\n' +
+          '{"_lead":{"name":"...","phone":"...","service":"...","description":"..."}}\n' +
+          'Do not mention the JSON to the user. Just append it silently.';
 
         var chatHistory = [
           { role: 'system', content: SYSTEM_PROMPT }
@@ -3276,6 +3298,7 @@
         }
 
         setStatus('AI Online');
+        var leadCollected = false;
 
         // ---- Ask Groq via serverless function ----
         function askGroq(userText) {
@@ -3304,6 +3327,33 @@
           });
         }
 
+        // ---- Extract lead from reply ----
+        function extractLead(reply) {
+          var match = reply.match(/\{"_lead":\{"name":"(.*?)","phone":"(.*?)","service":"(.*?)","description":"(.*?)"\}\}/);
+          if (!match) return null;
+          return {
+            name: match[1],
+            phone: match[2],
+            service: match[3],
+            description: match[4]
+          };
+        }
+
+        function stripLeadJson(reply) {
+          return reply.replace(/\s*\{"_lead":\{.*\}\}\s*/, '');
+        }
+
+        // ---- Auto-send lead to WhatsApp ----
+        function sendLeadToWhatsApp(lead) {
+          var msg = 'Hi Trixova! I would like to discuss a project.%0A%0A' +
+            'Name: ' + encodeURIComponent(lead.name) + '%0A' +
+            'Phone: ' + encodeURIComponent(lead.phone) + '%0A' +
+            'Service: ' + encodeURIComponent(lead.service) + '%0A' +
+            'Description: ' + encodeURIComponent(lead.description);
+          var url = 'https://wa.me/917498973662?text=' + msg;
+          window.open(url, '_blank');
+        }
+
         // ---- Handle send ----
         function handleSend() {
           var text = input.value.trim();
@@ -3318,9 +3368,20 @@
             askGroq(text).then(function (reply) {
               removeTyping();
               if (reply) {
-                addMessage(reply, 'bot');
+                var lead = extractLead(reply);
+                var cleanReply = stripLeadJson(reply);
+                addMessage(cleanReply, 'bot');
                 setStatus('AI Online');
                 useGroq = true;
+
+                if (lead && !leadCollected) {
+                  leadCollected = true;
+                  sendLeadToWhatsApp(lead);
+                  addMessage(
+                    '✅ Thank you, <strong>' + escapeHtml(lead.name) + '</strong>! We received your request and will get back to you within 24 hours.',
+                    'bot'
+                  );
+                }
               } else {
                 fallbackReply(text);
               }
